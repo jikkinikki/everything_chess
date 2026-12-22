@@ -1,47 +1,100 @@
 <script setup lang="ts">
-import { FILES, RANKS, fileIndexOf, isLightSquare, makeSquare, rankIndexOf } from '@/lib/chess/squares'
-import type { Piece, Position, Square } from '@/lib/chess/types'
+import { computed, useTemplateRef } from 'vue'
+import { pieceImage } from '@/assets/pieces'
+import PromotionPicker from '@/components/PromotionPicker.vue'
+import { useBoardInteraction } from '@/composables/useBoardInteraction'
+import { BOARD_SQUARES, pointTransform, squareTransform } from '@/lib/boardGeometry'
+import { isLightSquare } from '@/lib/chess/squares'
+import type { LegalMove, MoveRequest, Piece, Position, Square } from '@/lib/chess/types'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     position: Position
+    /** The moves the user may make. Leave empty for a board that can only be looked at. */
+    legalMoves?: readonly LegalMove[]
     smooth?: boolean
   }>(),
-  { smooth: false },
+  { legalMoves: () => [], smooth: false },
 )
 
-/** Squares in reading order: rank 8 at the top, a-file on the left. */
-const squares: Square[] = [...RANKS].reverse().flatMap((rank) => FILES.map((file) => makeSquare(file, rank)))
+/** The board only reports the move. Whoever uses the board decides what happens with it. */
+const emit = defineEmits<{
+  move: [request: MoveRequest]
+}>()
 
-function pieceImage(piece: Piece): string {
-  return new URL(`../assets/pieces/${piece.color}${piece.type}.svg`, import.meta.url).href
+const boardElement = useTemplateRef<HTMLElement>('board')
+
+const interaction = useBoardInteraction({
+  boardElement,
+  position: () => props.position,
+  legalMoves: () => props.legalMoves,
+  onMove: (request) => emit('move', request),
+})
+
+const { selectedSquare, movesFromSelected, drag, isDragging, hoveredSquare, pendingPromotion } = interaction
+
+const promotingColor = computed(() => {
+  const from = pendingPromotion.value?.from
+  return props.position.find((piece) => piece.square === from)?.color ?? 'w'
+})
+
+function squareClasses(square: Square) {
+  return {
+    light: isLightSquare(square),
+    dark: !isLightSquare(square),
+    selected: square === selectedSquare.value,
+    hovered: square === hoveredSquare.value,
+  }
 }
 
-/** Each piece is one square in size, so translating by 100% moves it exactly one square. */
+/** 'dot' for a quiet move, 'ring' for a capture, null if the selected piece cannot go there. */
+function targetMarker(square: Square): 'dot' | 'ring' | null {
+  const move = movesFromSelected.value.find((legalMove) => legalMove.to === square)
+  if (!move) return null
+  return move.isCapture ? 'ring' : 'dot'
+}
+
+function isBeingDragged(piece: Piece): boolean {
+  return isDragging.value && drag.value?.from === piece.square
+}
+
 function pieceTransform(piece: Piece): string {
-  const column = fileIndexOf(piece.square)
-  const row = 7 - rankIndexOf(piece.square)
-  return `translate(${column * 100}%, ${row * 100}%)`
+  if (isBeingDragged(piece) && drag.value) return pointTransform(drag.value.point, drag.value.squareSize)
+  return squareTransform(piece.square)
 }
 </script>
 
 <template>
-  <div class="board">
-    <div
-      v-for="square in squares"
-      :key="square"
-      class="square"
-      :class="isLightSquare(square) ? 'light' : 'dark'"
-    />
+  <div
+    ref="board"
+    class="board"
+    :class="{ dragging: isDragging }"
+    @pointerdown="interaction.onPointerDown"
+    @pointermove="interaction.onPointerMove"
+    @pointerup="interaction.onPointerUp"
+    @pointercancel="interaction.onPointerUp"
+  >
+    <div v-for="square in BOARD_SQUARES" :key="square" class="square" :class="squareClasses(square)">
+      <span v-if="targetMarker(square)" class="marker" :class="targetMarker(square)" />
+    </div>
+
     <img
       v-for="piece in position"
       :key="piece.id"
       class="piece"
-      :class="{ smooth }"
-      :src="pieceImage(piece)"
+      :class="{ smooth, lifted: isBeingDragged(piece) }"
+      :src="pieceImage(piece.color, piece.type)"
       :alt="`${piece.color}${piece.type}`"
       :style="{ transform: pieceTransform(piece) }"
       draggable="false"
+    />
+
+    <PromotionPicker
+      v-if="pendingPromotion"
+      :square="pendingPromotion.to"
+      :color="promotingColor"
+      @choose="interaction.choosePromotion"
+      @cancel="interaction.cancelPromotion"
     />
   </div>
 </template>
@@ -53,6 +106,16 @@ function pieceTransform(piece: Piece): string {
   grid-template-columns: repeat(8, 1fr);
   width: 100%;
   aspect-ratio: 1;
+  touch-action: none;
+  user-select: none;
+}
+
+.board.dragging {
+  cursor: grabbing;
+}
+
+.square {
+  position: relative;
 }
 
 .square.light {
@@ -63,16 +126,43 @@ function pieceTransform(piece: Piece): string {
   background: #b58863;
 }
 
+.square.selected {
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 0 / 0.4);
+}
+
+.square.hovered {
+  box-shadow: inset 0 0 0 4px rgb(255 255 255 / 0.7);
+}
+
+.marker {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.marker.dot {
+  background: radial-gradient(circle, rgb(0 0 0 / 0.25) 0 16%, transparent 17%);
+}
+
+.marker.ring {
+  background: radial-gradient(circle, transparent 0 62%, rgb(0 0 0 / 0.25) 63% 72%, transparent 73%);
+}
+
 .piece {
   position: absolute;
   top: 0;
   left: 0;
   width: 12.5%;
   height: 12.5%;
-  user-select: none;
+  pointer-events: none;
 }
 
 .piece.smooth {
   transition: transform 0.25s ease;
+}
+
+.piece.lifted {
+  z-index: 10;
+  transition: none;
 }
 </style>
