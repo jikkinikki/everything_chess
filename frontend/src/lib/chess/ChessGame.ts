@@ -1,7 +1,7 @@
 import { applyMove } from './applyMove'
 import { STANDARD_START_FEN, positionFromFen } from './fen'
 import { parsePgn } from './pgn'
-import { legalMovesAfter, resolveMove } from './rules'
+import { fenAfter, legalMovesAfter, resolveMove } from './rules'
 import type { ChessMove, Color, LegalMove, MoveRequest, Position } from './types'
 
 /**
@@ -42,6 +42,11 @@ export class ChessGame {
 
   get position(): Position {
     return this.positionAt(this.currentPly)
+  }
+
+  /** The full FEN at the current ply, including side to move, castling rights and en passant. */
+  get fen(): string {
+    return fenAfter(this.startFen, this.movesPlayed)
   }
 
   /** The moves the side to move can make at the current ply. */

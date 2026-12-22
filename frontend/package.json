@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "chess.js": "^1.4.0",
+    "stockfish": "^19.0.2",
     "vue": "^3.5.47"
   },
   "devDependencies": {

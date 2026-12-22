@@ -10,6 +10,10 @@ export function positionFromFen(fen: string): Position {
   return rows.flatMap((row, rowIndex) => piecesInRow(row, rankOfRow(rowIndex)))
 }
 
+export function sideToMoveOf(fen: string): Color {
+  return fen.split(' ')[1] === 'b' ? 'b' : 'w'
+}
+
 export function fullmoveNumberOf(fen: string): number {
   return Number(fen.split(' ')[5] ?? 1)
 }

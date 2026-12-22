@@ -5,6 +5,10 @@ import type { ChessMove, LegalMove, MoveKind, MoveRequest, PieceType } from './t
 // chess.js is the rules engine here: it handles check, pins, castling rights, en passant and promotion.
 // Everything outside this file and pgn.ts works with our own types.
 
+export function fenAfter(startFen: string, movesPlayed: readonly ChessMove[]): string {
+  return replay(startFen, movesPlayed).fen()
+}
+
 export function legalMovesAfter(startFen: string, movesPlayed: readonly ChessMove[]): LegalMove[] {
   return replay(startFen, movesPlayed).moves({ verbose: true }).map(toLegalMove)
 }
