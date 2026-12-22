@@ -174,21 +174,29 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 <style scoped>
 .demo {
+  /* As big as the window's height allows, leaving room for the title and controls around it. */
+  --board-size: clamp(320px, calc(100vh - 13rem), 1000px);
+  /* The evaluation bar and the gap beside the board. */
+  --board-side-width: 36px;
+
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 2rem;
-  max-width: 960px;
+  max-width: 1600px;
   margin: 2rem auto;
   padding: 0 1rem;
 }
 
+/* Shrinks to the page width on narrow screens. */
 .board-area {
-  flex: 1 1 400px;
-  max-width: 520px;
+  flex: 0 1 calc(var(--board-size) + var(--board-side-width));
+  min-width: 0;
 }
 
 .side-panel {
   flex: 1 1 280px;
+  max-width: 480px;
 }
 
 .game-title {

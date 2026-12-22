@@ -97,7 +97,8 @@ function formatDate(date: Date): string {
 }
 
 .game-list {
-  max-height: 440px;
+  /* About as tall as the board beside it. */
+  max-height: max(300px, calc(100vh - 14rem));
   overflow-y: auto;
   margin: 0;
   padding: 0;
