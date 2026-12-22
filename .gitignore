@@ -1,0 +1,11 @@
+dont_git/
+
+# Dependencies
+node_modules/
+
+# PocketBase binary and local database
+backend/pocketbase.exe
+backend/pb_data/
+
+# Logs
+*.log

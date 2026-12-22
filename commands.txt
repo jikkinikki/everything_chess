@@ -1,0 +1,1 @@
+npm run dev    - runs PocketBase (port 8090) and the frontend (port 5173), visible to anyone on the same network

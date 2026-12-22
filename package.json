@@ -1,0 +1,10 @@
+{
+  "name": "everything-chess",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k -n pb,web \"backend\\pocketbase.exe serve --http=0.0.0.0:8090\" \"npm --prefix frontend run dev -- --host\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
