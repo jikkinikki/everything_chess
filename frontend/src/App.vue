@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ChessBoard from '@/components/ChessBoard.vue'
 import ChessComGameSearch from '@/components/ChessComGameSearch.vue'
 import EvaluationBar from '@/components/EvaluationBar.vue'
 import { useEngineEvaluation } from '@/composables/useEngineEvaluation'
 import { ChessGame } from '@/lib/chess/ChessGame'
 import type { MoveRequest } from '@/lib/chess/types'
-import type { GameSummary } from '@/lib/chesscom/gameSummary'
+import { findGame } from '@/lib/chesscom/findGame'
+import { includesPlayer, type GameSummary } from '@/lib/chesscom/gameSummary'
+import { QUERY_KEYS, readUrlQuery, writeUrlQuery } from '@/lib/urlQuery'
 
 const ENGINE_DEPTH = 18
 
@@ -18,18 +20,79 @@ const activeGame = computed(() => exploration.value ?? replay.value)
 const openedGame = ref<GameSummary | null>(null)
 const openError = ref<string | null>(null)
 
-const { evaluation, depth } = useEngineEvaluation(() => activeGame.value.fen, ENGINE_DEPTH)
+const { evaluation, depth, bestLine } = useEngineEvaluation(() => activeGame.value.fen, ENGINE_DEPTH)
 
-function openGame(game: GameSummary): void {
+function openGame(game: GameSummary, ply = 0): void {
   try {
     replay.value = ChessGame.fromPgn(game.pgn)
-    exploration.value = null
-    openedGame.value = game
-    openError.value = null
   } catch {
     openError.value = 'Could not read the moves of this game.'
+    return
+  }
+  replay.value.goTo(ply)
+  exploration.value = null
+  openedGame.value = game
+  openError.value = null
+  showGameInUrl(game)
+}
+
+// The open game and the replay's move are kept in the URL, next to the searched player, so a reload
+// or a shared link opens the same position. An exploration is not kept: the link opens the replay.
+
+/** False once the URL's player no longer has the open game in their archive, so it cannot be restored. */
+let isGameInUrl = false
+
+function showGameInUrl(game: GameSummary): void {
+  isGameInUrl = true
+  writeUrlQuery({ [QUERY_KEYS.game]: game.id, [QUERY_KEYS.month]: game.month, ...plyQuery() })
+}
+
+function removeGameFromUrl(): void {
+  isGameInUrl = false
+  writeUrlQuery({ [QUERY_KEYS.game]: null, [QUERY_KEYS.month]: null, [QUERY_KEYS.ply]: null })
+}
+
+function plyQuery(): Record<string, string | null> {
+  const ply = replay.value.currentPly
+  return { [QUERY_KEYS.ply]: ply > 0 ? String(ply) : null }
+}
+
+watch(
+  () => replay.value.currentPly,
+  () => {
+    if (isGameInUrl) writeUrlQuery(plyQuery())
+  },
+)
+
+/** A game is looked up in the URL player's archive, so searching someone else forgets one that is not theirs. */
+function handleSearch(username: string): void {
+  const game = openedGame.value
+  if (game && isGameInUrl && !includesPlayer(game, username)) removeGameFromUrl()
+}
+
+async function openGameFromUrl(): Promise<void> {
+  const username = readUrlQuery(QUERY_KEYS.user)
+  const gameId = readUrlQuery(QUERY_KEYS.game)
+  const month = readUrlQuery(QUERY_KEYS.month)
+  if (!username || !gameId || !month) return
+  const ply = Number(readUrlQuery(QUERY_KEYS.ply)) || 0
+
+  let game: GameSummary | null = null
+  try {
+    game = await findGame(username, month, gameId)
+  } catch {
+    // Reported below like a game that is not there.
+  }
+  if (openedGame.value) return // Another game was picked while this one loaded.
+  if (game) {
+    openGame(game, ply)
+  } else {
+    openError.value = 'Could not load the game from the link.'
+    removeGameFromUrl()
   }
 }
+
+onMounted(openGameFromUrl)
 
 function handleMove(request: MoveRequest): void {
   const nextGame = activeGame.value.withMove(request)
@@ -39,6 +102,29 @@ function handleMove(request: MoveRequest): void {
 function backToReplay(): void {
   exploration.value = null
 }
+
+/** Explores the engine's best line: plays its best move, and ▶ steps through the rest of the line. */
+function exploreBestLine(): void {
+  if (!bestLine.value) return
+  const lineGame = activeGame.value.withLine(bestLine.value)
+  if (lineGame) exploration.value = lineGame
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.altKey || event.ctrlKey || event.metaKey || isTypingIn(event.target)) return
+  if (event.key === 'ArrowRight') activeGame.value.next()
+  else if (event.key === 'ArrowLeft') activeGame.value.previous()
+  else return
+  event.preventDefault()
+}
+
+function isTypingIn(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+}
+
+onMounted(() => window.addEventListener('keydown', handleKeydown))
+onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 </script>
 
 <template>
@@ -65,6 +151,13 @@ function backToReplay(): void {
         <span>{{ activeGame.currentPly }} / {{ activeGame.lastPly }}</span>
         <button @click="activeGame.next()">▶</button>
         <button @click="activeGame.goToEnd()">⏭</button>
+        <button
+          :disabled="!bestLine"
+          title="Play the engine's best move, then ▶ or → to follow its line"
+          @click="exploreBestLine()"
+        >
+          Best move
+        </button>
       </div>
       <div v-if="exploration" class="controls">
         <span>Exploring</span>
@@ -73,7 +166,7 @@ function backToReplay(): void {
     </section>
 
     <aside class="side-panel">
-      <ChessComGameSearch :selected-game-id="openedGame?.id" @select="openGame" />
+      <ChessComGameSearch :selected-game-id="openedGame?.id" @select="openGame($event)" @search="handleSearch" />
       <p v-if="openError" class="open-error">{{ openError }}</p>
     </aside>
   </main>

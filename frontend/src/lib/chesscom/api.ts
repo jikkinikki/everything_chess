@@ -18,14 +18,29 @@ export class ChessComError extends Error {
 
 /** The player's monthly archive URLs, newest first. */
 export async function fetchArchiveUrls(username: string): Promise<string[]> {
-  const url = `${API_BASE}/player/${encodeURIComponent(normalizeUsername(username))}/games/archives`
-  const { archives } = await getJson<ChessComArchiveList>(url)
+  const { archives } = await getJson<ChessComArchiveList>(`${gamesUrlOf(username)}/archives`)
   return [...archives].reverse()
 }
 
 export async function fetchGamesInArchive(archiveUrl: string): Promise<ChessComGame[]> {
   const { games } = await getJson<ChessComMonthlyArchive>(archiveUrl)
   return games
+}
+
+/** The player's games in one month, given as "2026-11". */
+export async function fetchGamesInMonth(username: string, month: string): Promise<ChessComGame[]> {
+  const [year, monthNumber] = month.split('-')
+  return fetchGamesInArchive(`${gamesUrlOf(username)}/${year}/${monthNumber}`)
+}
+
+/** Archive URLs end in the year and month: ".../games/2026/11" → "2026-11". */
+export function monthOfArchive(archiveUrl: string): string {
+  const [year, monthNumber] = archiveUrl.split('/').slice(-2)
+  return `${year}-${monthNumber}`
+}
+
+function gamesUrlOf(username: string): string {
+  return `${API_BASE}/player/${encodeURIComponent(normalizeUsername(username))}/games`
 }
 
 function normalizeUsername(username: string): string {

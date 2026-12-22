@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { ChessComError, fetchArchiveUrls, fetchGamesInArchive } from '@/lib/chesscom/api'
+import { ChessComError, fetchArchiveUrls, fetchGamesInArchive, monthOfArchive } from '@/lib/chesscom/api'
 import { canBeOpened, newestFirst, toGameSummary, type GameSummary } from '@/lib/chesscom/gameSummary'
 
 /** Most months fetched in one go, so a player with empty recent months doesn't cause a long burst of requests. */
@@ -54,7 +54,11 @@ export function useChessComGames() {
       const monthGames = await fetchGamesInArchive(archiveUrl)
       if (!isCurrent(cursor)) return
 
-      const summaries = monthGames.filter(canBeOpened).map(toGameSummary).sort(newestFirst)
+      const month = monthOfArchive(archiveUrl)
+      const summaries = monthGames
+        .filter(canBeOpened)
+        .map((game) => toGameSummary(game, month))
+        .sort(newestFirst)
       games.value.push(...summaries)
       gamesFound += summaries.length
     }

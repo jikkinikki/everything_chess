@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useChessComGames } from '@/composables/useChessComGames'
 import { outcomeFor, type GameSummary } from '@/lib/chesscom/gameSummary'
+import { QUERY_KEYS, readUrlQuery, writeUrlQuery } from '@/lib/urlQuery'
 
 defineProps<{
   /** Highlights the game that is currently open. */
@@ -11,15 +12,28 @@ defineProps<{
 /** The component only reports which game was picked. Whoever uses it decides how to open it. */
 const emit = defineEmits<{
   select: [game: GameSummary]
+  /** The user searched for a player. Not sent for the search a link starts when the page loads. */
+  search: [username: string]
 }>()
 
 const usernameInput = ref('')
 const { games, searchedUsername, isLoading, errorMessage, hasOlderGames, search, loadOlderGames } =
   useChessComGames()
 
+// The searched player is kept in the URL, so a reload or a shared link searches again.
+onMounted(() => {
+  const username = readUrlQuery(QUERY_KEYS.user)?.trim()
+  if (!username) return
+  usernameInput.value = username
+  search(username)
+})
+
 function submitSearch(): void {
   const username = usernameInput.value.trim()
-  if (username) search(username)
+  if (!username) return
+  writeUrlQuery({ [QUERY_KEYS.user]: username })
+  search(username)
+  emit('search', username)
 }
 
 function outcomeClass(game: GameSummary): string {

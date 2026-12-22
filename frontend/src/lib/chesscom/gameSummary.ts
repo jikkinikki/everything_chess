@@ -10,8 +10,11 @@ export interface PlayerInGame {
 
 /** What the app needs to list a chess.com game and open it. */
 export interface GameSummary {
+  /** chess.com's id for the game, e.g. "live/123456789". */
   id: string
   url: string
+  /** The month of the player's archive the game is in, e.g. "2026-11". */
+  month: string
   pgn: string
   white: PlayerInGame
   black: PlayerInGame
@@ -25,10 +28,11 @@ export function canBeOpened(game: ChessComGame): game is ChessComGame & { pgn: s
   return game.rules === 'chess' && Boolean(game.pgn)
 }
 
-export function toGameSummary(game: ChessComGame & { pgn: string }): GameSummary {
+export function toGameSummary(game: ChessComGame & { pgn: string }, month: string): GameSummary {
   return {
-    id: game.url,
+    id: gameIdOf(game.url),
     url: game.url,
+    month,
     pgn: game.pgn,
     white: toPlayerInGame(game.white),
     black: toPlayerInGame(game.black),
@@ -36,6 +40,15 @@ export function toGameSummary(game: ChessComGame & { pgn: string }): GameSummary
     timeClass: game.time_class ?? game.time_control,
     endedAt: new Date(game.end_time * 1000),
   }
+}
+
+/** A game's URL ends in its kind and number: "https://www.chess.com/game/live/123456789" → "live/123456789". */
+export function gameIdOf(url: string): string {
+  return new URL(url).pathname.replace(/^\/(game\/)?/, '')
+}
+
+export function includesPlayer(game: GameSummary, username: string): boolean {
+  return colorOf(game, username) !== null
 }
 
 /** How the game went for the given player, or null if they did not play in it. */

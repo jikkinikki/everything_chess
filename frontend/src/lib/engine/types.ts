@@ -1,4 +1,4 @@
-import type { Color } from '../chess/types'
+import type { Color, MoveRequest } from '../chess/types'
 
 /** Always from white's point of view. */
 export type Evaluation =
@@ -10,6 +10,8 @@ export type Evaluation =
 export interface EngineUpdate {
   depth: number
   evaluation: Evaluation
+  /** The moves the engine expects both sides to play from here, its best move first. Can be empty. */
+  bestLine: MoveRequest[]
 }
 
 /** A text line connection to a UCI engine, wherever it runs. */

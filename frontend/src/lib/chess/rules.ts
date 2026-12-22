@@ -27,6 +27,27 @@ export function resolveMove(
   }
 }
 
+/**
+ * Resolves moves played one after another from the position after movesPlayed.
+ * Stops at the first illegal move, so the result can be shorter than the requests.
+ */
+export function resolveLine(
+  startFen: string,
+  movesPlayed: readonly ChessMove[],
+  requests: readonly MoveRequest[],
+): ChessMove[] {
+  const chess = replay(startFen, movesPlayed)
+  const line: ChessMove[] = []
+  for (const request of requests) {
+    try {
+      line.push(toChessMove(chess.move(toChessJsRequest(request))))
+    } catch {
+      break
+    }
+  }
+  return line
+}
+
 export function toChessMove(move: Move): ChessMove {
   return {
     san: move.san,
