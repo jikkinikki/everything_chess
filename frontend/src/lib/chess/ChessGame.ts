@@ -1,7 +1,7 @@
 import { applyMove } from './applyMove'
 import { STANDARD_START_FEN, positionFromFen } from './fen'
 import { parsePgn } from './pgn'
-import { fenAfter, legalMovesAfter, resolveLine, resolveMove } from './rules'
+import { fenAfter, legalMovesAfter, resolveMove } from './rules'
 import type { ChessMove, Color, LegalMove, MoveRequest, Position } from './types'
 
 /**
@@ -46,12 +46,16 @@ export class ChessGame {
 
   /** The full FEN at the current ply, including side to move, castling rights and en passant. */
   get fen(): string {
-    return fenAfter(this.startFen, this.movesPlayed)
+    return this.fenAt(this.currentPly)
   }
 
   /** The moves the side to move can make at the current ply. */
   get legalMoves(): LegalMove[] {
     return legalMovesAfter(this.startFen, this.movesPlayed)
+  }
+
+  fenAt(ply: number): string {
+    return fenAfter(this.startFen, this.moves.slice(0, ply))
   }
 
   positionAt(ply: number): Position {
@@ -69,18 +73,6 @@ export class ChessGame {
 
     const moves = [...this.movesPlayed, move]
     return new ChessGame(this.startFen, moves, moves.length)
-  }
-
-  /**
-   * Returns a new game made of this game's moves up to the current ply, followed by the given line.
-   * It stands after the line's first move, so the rest of the line can be stepped through with next().
-   * Returns null if the first move is illegal; a later illegal move cuts the line short there.
-   */
-  withLine(requests: readonly MoveRequest[]): ChessGame | null {
-    const line = resolveLine(this.startFen, this.movesPlayed, requests)
-    if (line.length === 0) return null
-
-    return new ChessGame(this.startFen, [...this.movesPlayed, ...line], this.currentPly + 1)
   }
 
   goTo(ply: number): void {

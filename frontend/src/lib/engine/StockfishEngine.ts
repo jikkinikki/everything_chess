@@ -8,6 +8,8 @@ export interface SearchRequest {
   /** Called each time the engine finishes a deeper search. */
   onUpdate: (update: EngineUpdate) => void
   onDone?: () => void
+  /** Called instead of onDone when a newer search, or stop(), cut this one short or kept it from starting. */
+  onCancelled?: () => void
 }
 
 interface ActiveSearch extends SearchRequest {
@@ -32,12 +34,14 @@ export class StockfishEngine {
   }
 
   evaluate(request: SearchRequest): void {
+    this.pendingSearch?.onCancelled?.()
     this.pendingSearch = request
     if (this.activeSearch) this.stopActiveSearch()
     else this.startPendingSearch()
   }
 
   stop(): void {
+    this.pendingSearch?.onCancelled?.()
     this.pendingSearch = null
     if (this.activeSearch) this.stopActiveSearch()
   }
@@ -60,7 +64,8 @@ export class StockfishEngine {
   private handleSearchFinished(): void {
     const finishedSearch = this.activeSearch
     this.activeSearch = null
-    if (finishedSearch && !finishedSearch.cancelled) finishedSearch.onDone?.()
+    if (finishedSearch?.cancelled) finishedSearch.onCancelled?.()
+    else finishedSearch?.onDone?.()
     this.startPendingSearch()
   }
 

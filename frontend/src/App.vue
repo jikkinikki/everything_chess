@@ -1,43 +1,78 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import ChessBoard from '@/components/ChessBoard.vue'
 import ChessComGameSearch from '@/components/ChessComGameSearch.vue'
 import EvaluationBar from '@/components/EvaluationBar.vue'
 import { useEngineEvaluation } from '@/composables/useEngineEvaluation'
 import { ChessGame } from '@/lib/chess/ChessGame'
-import type { MoveRequest } from '@/lib/chess/types'
+import { GameTree, type Line } from '@/lib/chess/GameTree'
+import { STANDARD_START_FEN } from '@/lib/chess/fen'
+import type { ChessMove, MoveRequest } from '@/lib/chess/types'
 import { findGame } from '@/lib/chesscom/findGame'
 import { includesPlayer, type GameSummary } from '@/lib/chesscom/gameSummary'
 import { QUERY_KEYS, readUrlQuery, writeUrlQuery } from '@/lib/urlQuery'
 
 const ENGINE_DEPTH = 18
 
-// A replay: moving a piece starts an exploration, and the original game stays where it was.
-const replay = ref(new ChessGame())
-const exploration = ref<ChessGame | null>(null)
-const activeGame = computed(() => exploration.value ?? replay.value)
+// The game is the main line of a tree. Moving a piece, or asking for the best move, adds a branch to
+// the tree (or follows one explored before) and shows it. The board shows one line at a time.
+const tree = shallowRef(new GameTree(STANDARD_START_FEN, []))
+const activeLine = shallowRef<Line>(tree.value.mainLine)
+/** The line on the board, from the start of the game, and how far into it the board is. */
+const activeGame = ref(new ChessGame())
+const isExploring = computed(() => activeLine.value !== tree.value.mainLine)
+
+/** How far into the main line the board is: where a branch on the board leaves it, if not before. */
+const mainLinePly = computed(() =>
+  Math.min(activeGame.value.currentPly, tree.value.pliesOnMainLine(activeLine.value)),
+)
 
 const openedGame = ref<GameSummary | null>(null)
 const openError = ref<string | null>(null)
 
-const { evaluation, depth, bestLine } = useEngineEvaluation(() => activeGame.value.fen, ENGINE_DEPTH)
+/** The position before the move on the board, or null at the start. */
+const fenBeforeMove = computed(() => {
+  const ply = activeGame.value.currentPly
+  return ply > 0 ? activeGame.value.fenAt(ply - 1) : null
+})
+
+const { evaluation, depth, findBestLine, trustedBestMove } = useEngineEvaluation(
+  () => activeGame.value.fen,
+  ENGINE_DEPTH,
+  { alsoSearch: () => fenBeforeMove.value },
+)
+
+/** Where the move on the board ended, if it was the engine's best move; the board stars that square. */
+const bestMoveSquare = computed(() => {
+  const game = activeGame.value
+  const move = game.moves[game.currentPly - 1]
+  const best = fenBeforeMove.value ? trustedBestMove(fenBeforeMove.value) : null
+  return move && best && isSameMove(best, move) ? move.to : null
+})
+
+function showLine(line: Line, ply: number): void {
+  activeLine.value = line
+  activeGame.value = new ChessGame(tree.value.startFen, tree.value.movesOf(line))
+  activeGame.value.goTo(ply)
+}
 
 function openGame(game: GameSummary, ply = 0): void {
+  let replay: ChessGame
   try {
-    replay.value = ChessGame.fromPgn(game.pgn)
+    replay = ChessGame.fromPgn(game.pgn)
   } catch {
     openError.value = 'Could not read the moves of this game.'
     return
   }
-  replay.value.goTo(ply)
-  exploration.value = null
+  tree.value = new GameTree(replay.startFen, replay.moves)
+  showLine(tree.value.mainLine, ply)
   openedGame.value = game
   openError.value = null
   showGameInUrl(game)
 }
 
-// The open game and the replay's move are kept in the URL, next to the searched player, so a reload
-// or a shared link opens the same position. An exploration is not kept: the link opens the replay.
+// The open game and the move on the main line are kept in the URL, next to the searched player, so a
+// reload or a shared link opens the same position. Branches are not kept: the link opens the main line.
 
 /** False once the URL's player no longer has the open game in their archive, so it cannot be restored. */
 let isGameInUrl = false
@@ -53,16 +88,13 @@ function removeGameFromUrl(): void {
 }
 
 function plyQuery(): Record<string, string | null> {
-  const ply = replay.value.currentPly
+  const ply = mainLinePly.value
   return { [QUERY_KEYS.ply]: ply > 0 ? String(ply) : null }
 }
 
-watch(
-  () => replay.value.currentPly,
-  () => {
-    if (isGameInUrl) writeUrlQuery(plyQuery())
-  },
-)
+watch(mainLinePly, () => {
+  if (isGameInUrl) writeUrlQuery(plyQuery())
+})
 
 /** A game is looked up in the URL player's archive, so searching someone else forgets one that is not theirs. */
 function handleSearch(username: string): void {
@@ -94,20 +126,51 @@ async function openGameFromUrl(): Promise<void> {
 
 onMounted(openGameFromUrl)
 
+/** Plays moves from the position after `fromPly` moves of the line on the board, and shows the first. */
+function playFrom(fromPly: number, requests: readonly MoveRequest[]): void {
+  const line = tree.value.play(activeLine.value, fromPly, requests)
+  if (line) showLine(line, fromPly + 1)
+}
+
 function handleMove(request: MoveRequest): void {
-  const nextGame = activeGame.value.withMove(request)
-  if (nextGame) exploration.value = nextGame
+  playFrom(activeGame.value.currentPly, [request])
 }
 
-function backToReplay(): void {
-  exploration.value = null
+function backToGame(): void {
+  showLine(tree.value.mainLine, mainLinePly.value)
 }
 
-/** Explores the engine's best line: plays its best move, and ▶ steps through the rest of the line. */
-function exploreBestLine(): void {
-  if (!bestLine.value) return
-  const lineGame = activeGame.value.withLine(bestLine.value)
-  if (lineGame) exploration.value = lineGame
+const isFindingBestMove = ref(false)
+
+/**
+ * If the engine would have played something else than the move on the board, jumps to a branch with
+ * its move in that move's place. If the move on the board is already its best, plays its next move.
+ * Either way ▶ then follows the engine's line.
+ */
+async function playBestMove(): Promise<void> {
+  if (isFindingBestMove.value) return
+  isFindingBestMove.value = true
+  const game = activeGame.value
+  const ply = game.currentPly
+  const boardChanged = () => activeGame.value !== game || game.currentPly !== ply
+
+  try {
+    const moveOnBoard = game.moves[ply - 1]
+    if (moveOnBoard) {
+      const lineInstead = await findBestLine(game.fenAt(ply - 1))
+      if (boardChanged()) return
+      if (lineInstead && !isSameMove(lineInstead[0]!, moveOnBoard)) return playFrom(ply - 1, lineInstead)
+    }
+    const lineFromHere = await findBestLine(game.fen)
+    if (boardChanged()) return
+    if (lineFromHere) playFrom(ply, lineFromHere)
+  } finally {
+    isFindingBestMove.value = false
+  }
+}
+
+function isSameMove(request: MoveRequest, move: ChessMove): boolean {
+  return request.from === move.from && request.to === move.to && request.promotion === move.promotion
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -139,6 +202,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
           <ChessBoard
             :position="activeGame.position"
             :legal-moves="activeGame.legalMoves"
+            :best-move-square="bestMoveSquare"
             smooth
             @move="handleMove"
           />
@@ -152,16 +216,16 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
         <button @click="activeGame.next()">▶</button>
         <button @click="activeGame.goToEnd()">⏭</button>
         <button
-          :disabled="!bestLine"
-          title="Play the engine's best move, then ▶ or → to follow its line"
-          @click="exploreBestLine()"
+          :disabled="isFindingBestMove"
+          title="Swap the move on the board for the engine's best, or play its next move if it already was. Then ▶ or → follows its line."
+          @click="playBestMove()"
         >
           Best move
         </button>
       </div>
-      <div v-if="exploration" class="controls">
-        <span>Exploring</span>
-        <button @click="backToReplay()">Back to game</button>
+      <div v-if="isExploring" class="controls">
+        <span>Exploring a branch</span>
+        <button @click="backToGame()">Back to game</button>
       </div>
     </section>
 
