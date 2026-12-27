@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import AccountMenu from '@/components/AccountMenu.vue'
 import ChessBoard from '@/components/ChessBoard.vue'
 import ChessComGameSearch from '@/components/ChessComGameSearch.vue'
 import EvaluationBar from '@/components/EvaluationBar.vue'
@@ -201,6 +202,11 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 </script>
 
 <template>
+  <header class="app-header">
+    <span class="app-name">Everything Chess</span>
+    <AccountMenu />
+  </header>
+
   <main class="demo">
     <section class="board-area">
       <p v-if="openedGame" class="game-title">
@@ -247,9 +253,25 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 </template>
 
 <style scoped>
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid #e5e5e5;
+}
+
+.app-name {
+  font-weight: bold;
+  white-space: nowrap;
+}
+
 .demo {
-  /* As big as the window's height allows, leaving room for the title and controls around it. */
-  --board-size: clamp(320px, calc(100vh - 13rem), 1000px);
+  /* As big as the window's height allows, leaving room for the header, title and controls around it. */
+  --board-size: clamp(320px, calc(100vh - 15rem), 1000px);
   /* The evaluation bar and the gap beside the board. */
   --board-side-width: 36px;
 
@@ -258,7 +280,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   justify-content: center;
   gap: 2rem;
   max-width: 1600px;
-  margin: 2rem auto;
+  margin: 1.5rem auto;
   padding: 0 1rem;
 }
 
