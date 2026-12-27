@@ -4,7 +4,7 @@ import { StockfishEngine } from '@/lib/engine/StockfishEngine'
 import { connectToStockfishWorker } from '@/lib/engine/stockfishWorker'
 import type { EngineUpdate, Evaluation } from '@/lib/engine/types'
 
-/** How deep a search must be to trust its best move: deep enough to rely on, and quick. */
+/** How deep findBestLine searches by default: deep enough to rely on, and quick. */
 const BEST_LINE_DEPTH = 12
 
 interface KnownLine {
@@ -12,12 +12,19 @@ interface KnownLine {
   moves: MoveRequest[]
 }
 
+/** What a search that went all the way to the full depth found. */
+export interface FullAnalysis {
+  evaluation: Evaluation
+  /** Null if the position is already over. */
+  bestMove: MoveRequest | null
+}
+
 export interface EngineEvaluationOptions {
   /**
-   * Another position to search briefly once the position on screen is fully evaluated, unless its
-   * best move is already known. Lets a trusted best move for it come in without slowing the evaluation.
+   * Another position to analyse to the full depth once the position on screen is done, unless it
+   * already has been. Lets its analysis come in without slowing the evaluation on screen.
    */
-  alsoSearch?: () => string | null
+  alsoAnalyse?: () => string | null
 }
 
 /**
@@ -37,6 +44,9 @@ export function useEngineEvaluation(fen: () => string, maxDepth: number, options
    */
   const linesByFen = shallowReactive(new Map<string, KnownLine>())
 
+  /** The result of each position whose search finished at the full depth, by FEN. */
+  const fullAnalysesByFen = shallowReactive(new Map<string, FullAnalysis>())
+
   const engine = new StockfishEngine(connectToStockfishWorker())
 
   watch(fen, startEvaluation, { immediate: true })
@@ -46,25 +56,54 @@ export function useEngineEvaluation(fen: () => string, maxDepth: number, options
     evaluatedFen.value = currentFen
     depth.value = 0
     isThinking.value = true
-    engine.evaluate({
-      fen: currentFen,
-      depth: maxDepth,
-      onUpdate: (update) => showUpdate(currentFen, update),
+    search(currentFen, maxDepth, {
+      onUpdate: (update) => showUpdate(update),
       onDone: finishEvaluation,
     })
   }
 
   /** The previous evaluation stays on screen until the new search reports, so the bar does not jump. */
-  function showUpdate(searchedFen: string, update: EngineUpdate): void {
+  function showUpdate(update: EngineUpdate): void {
     evaluation.value = update.evaluation
     depth.value = update.depth
-    rememberLine(searchedFen, update)
   }
 
   function finishEvaluation(): void {
     isThinking.value = false
-    const otherFen = options.alsoSearch?.()
-    if (otherFen && !trustedBestMove(otherFen)) void searchAside(otherFen, BEST_LINE_DEPTH)
+    const otherFen = options.alsoAnalyse?.()
+    if (otherFen && !fullAnalysesByFen.has(otherFen)) void searchAside(otherFen, maxDepth)
+  }
+
+  /**
+   * Starts a search that records what it finds: the best line as it deepens, and the final result
+   * if it finishes at the full depth. The last exact score a search reports is its result, even when
+   * the engine reported no exact score at the very last depth.
+   */
+  function search(
+    positionFen: string,
+    searchDepth: number,
+    handlers: { onUpdate?: (update: EngineUpdate) => void; onDone?: () => void; onCancelled?: () => void },
+  ): void {
+    let lastUpdate: EngineUpdate | null = null
+    engine.evaluate({
+      fen: positionFen,
+      depth: searchDepth,
+      onUpdate: (update) => {
+        lastUpdate = update
+        rememberLine(positionFen, update)
+        handlers.onUpdate?.(update)
+      },
+      onDone: () => {
+        if (lastUpdate && searchDepth >= maxDepth) {
+          fullAnalysesByFen.set(positionFen, {
+            evaluation: lastUpdate.evaluation,
+            bestMove: lastUpdate.bestLine[0] ?? null,
+          })
+        }
+        handlers.onDone?.()
+      },
+      onCancelled: handlers.onCancelled,
+    })
   }
 
   function rememberLine(searchedFen: string, update: EngineUpdate): void {
@@ -79,10 +118,9 @@ export function useEngineEvaluation(fen: () => string, maxDepth: number, options
     return linesByFen.get(positionFen)?.moves ?? null
   }
 
-  /** The engine's best move in a position, once a search deep enough to trust has found it. Reactive. */
-  function trustedBestMove(positionFen: string): MoveRequest | null {
-    const known = linesByFen.get(positionFen)
-    return known && known.depth >= BEST_LINE_DEPTH ? (known.moves[0] ?? null) : null
+  /** What a full-depth search of the position found, or null until one has finished. Reactive. */
+  function fullAnalysis(positionFen: string): FullAnalysis | null {
+    return fullAnalysesByFen.get(positionFen) ?? null
   }
 
   /**
@@ -111,12 +149,10 @@ export function useEngineEvaluation(fen: () => string, maxDepth: number, options
     })
   }
 
-  function searchAside(positionFen: string, minDepth: number): Promise<MoveRequest[] | null> {
+  /** Searches a position other than the one on screen, then goes back to the one on screen if needed. */
+  function searchAside(positionFen: string, searchDepth: number): Promise<MoveRequest[] | null> {
     return new Promise((resolve) => {
-      engine.evaluate({
-        fen: positionFen,
-        depth: minDepth,
-        onUpdate: (update) => rememberLine(positionFen, update),
+      search(positionFen, searchDepth, {
         onDone: () => {
           resolve(knownLine(positionFen))
           if (isThinking.value) startEvaluation(fen()) // The search this one interrupted.
@@ -126,5 +162,5 @@ export function useEngineEvaluation(fen: () => string, maxDepth: number, options
     })
   }
 
-  return { evaluation, depth, isThinking, findBestLine, trustedBestMove }
+  return { evaluation, depth, isThinking, findBestLine, fullAnalysis }
 }

@@ -9,6 +9,7 @@ import { GameTree, type Line } from '@/lib/chess/GameTree'
 import { STANDARD_START_FEN } from '@/lib/chess/fen'
 import type { ChessMove, MoveRequest } from '@/lib/chess/types'
 import { findGame } from '@/lib/chesscom/findGame'
+import { gradeMove } from '@/lib/engine/moveQuality'
 import { includesPlayer, type GameSummary } from '@/lib/chesscom/gameSummary'
 import { QUERY_KEYS, readUrlQuery, writeUrlQuery } from '@/lib/urlQuery'
 
@@ -36,18 +37,27 @@ const fenBeforeMove = computed(() => {
   return ply > 0 ? activeGame.value.fenAt(ply - 1) : null
 })
 
-const { evaluation, depth, findBestLine, trustedBestMove } = useEngineEvaluation(
+const { evaluation, depth, findBestLine, fullAnalysis } = useEngineEvaluation(
   () => activeGame.value.fen,
   ENGINE_DEPTH,
-  { alsoSearch: () => fenBeforeMove.value },
+  { alsoAnalyse: () => fenBeforeMove.value },
 )
 
-/** Where the move on the board ended, if it was the engine's best move; the board stars that square. */
-const bestMoveSquare = computed(() => {
+/**
+ * How good the move on the board was, shown on the square it ended on: a star if it was the engine's
+ * best move, otherwise graded by how much of the mover's winning chances it gave away. Only full-depth
+ * analyses of the positions before and after the move are compared, so a grade does not change later.
+ */
+const moveBadge = computed(() => {
   const game = activeGame.value
   const move = game.moves[game.currentPly - 1]
-  const best = fenBeforeMove.value ? trustedBestMove(fenBeforeMove.value) : null
-  return move && best && isSameMove(best, move) ? move.to : null
+  const before = fenBeforeMove.value ? fullAnalysis(fenBeforeMove.value) : null
+  if (!move || !before) return null
+
+  if (before.bestMove && isSameMove(before.bestMove, move)) return { square: move.to, quality: 'best' as const }
+
+  const after = fullAnalysis(game.fen)
+  return after ? { square: move.to, quality: gradeMove(before.evaluation, after.evaluation, move.color) } : null
 })
 
 function showLine(line: Line, ply: number): void {
@@ -202,7 +212,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
           <ChessBoard
             :position="activeGame.position"
             :legal-moves="activeGame.legalMoves"
-            :best-move-square="bestMoveSquare"
+            :move-badge="moveBadge"
             smooth
             @move="handleMove"
           />
