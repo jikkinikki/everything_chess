@@ -1,19 +1,23 @@
 import { readonly, shallowRef } from 'vue'
 import { ClientResponseError, type RecordModel } from 'pocketbase'
-import { pb } from '@/lib/pocketbase'
+import { errorMessageFor, pb } from '@/lib/pocketbase'
 
 export interface User {
   id: string
   email: string
-  /** Empty if they did not give one. */
-  name: string
+  /** Unique, and what others find them by. */
+  username: string
 }
 
 export interface SignUpDetails {
-  name: string
+  username: string
   email: string
   password: string
 }
+
+/** What PocketBase accepts as a username. Usernames are lowercase, so they never differ only by case. */
+export const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/
+export const USERNAME_RULES = '3 to 20 characters: lowercase letters, digits and _'
 
 /** Thrown by logIn and signUp, with a message that can be shown to the user as it is. */
 export class AuthError extends Error {}
@@ -31,7 +35,7 @@ function currentUser(): User | null {
 }
 
 function toUser(record: RecordModel): User {
-  return { id: record.id, email: record.email ?? '', name: record.name ?? '' }
+  return { id: record.id, email: record.email ?? '', username: record.username ?? '' }
 }
 
 /**
@@ -50,20 +54,21 @@ async function checkRememberedUser(): Promise<void> {
 
 void checkRememberedUser()
 
-async function logIn(email: string, password: string): Promise<void> {
+/** Either their email or their username will do as `identity`. */
+async function logIn(identity: string, password: string): Promise<void> {
   try {
-    await users().authWithPassword(email, password)
+    await users().authWithPassword(identity, password)
   } catch (error) {
-    throw new AuthError(messageFor(error, 'Wrong email or password.'))
+    throw new AuthError(errorMessageFor(error, 'Wrong email, username or password.'))
   }
 }
 
 /** Creates the account, then signs in with it. */
-async function signUp({ name, email, password }: SignUpDetails): Promise<void> {
+async function signUp({ username, email, password }: SignUpDetails): Promise<void> {
   try {
-    await users().create({ name, email, password, passwordConfirm: password })
+    await users().create({ username, email, password, passwordConfirm: password })
   } catch (error) {
-    throw new AuthError(messageFor(error, signUpProblem(error)))
+    throw new AuthError(errorMessageFor(error, signUpErrorMessage(error)))
   }
   await logIn(email, password)
 }
@@ -72,24 +77,17 @@ function logOut(): void {
   pb.authStore.clear()
 }
 
-/** What to tell the user when a request fails; `invalidInput` is for a rejection of what they entered. */
-function messageFor(error: unknown, invalidInput: string): string {
-  if (!(error instanceof ClientResponseError)) return 'Something went wrong. Please try again.'
-  if (error.status === 0 || error.status >= 500) return 'Could not reach the server. Please try again in a moment.'
-  if (error.status === 429) return 'Too many attempts. Please wait a minute and try again.'
-  return invalidInput
-}
-
 /** PocketBase reports what is wrong with each field it rejects. Only the first is shown. */
-function signUpProblem(error: unknown): string {
+function signUpErrorMessage(error: unknown): string {
   const fields: Record<string, { code?: string; message?: string }> =
     error instanceof ClientResponseError ? (error.response.data ?? {}) : {}
 
-  const email = fields.email
+  const { username, email, password } = fields
+  if (username?.code === 'validation_not_unique') return 'This username is taken.'
+  if (username) return `Usernames are ${USERNAME_RULES}.`
   if (email?.code === 'validation_not_unique') return 'There is already an account with this email.'
   if (email) return 'Please enter a valid email address.'
-  if (fields.password) return `Password: ${fields.password.message ?? 'not accepted.'}`
-  if (fields.name) return `Name: ${fields.name.message ?? 'not accepted.'}`
+  if (password) return `Password: ${password.message ?? 'not accepted.'}`
   return 'Could not create the account.'
 }
 

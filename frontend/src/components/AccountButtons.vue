@@ -1,34 +1,70 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import AuthDialog, { type AuthMode } from '@/components/AuthDialog.vue'
+import LoginSignupPopup, { type AccountForm } from '@/components/LoginSignupPopup.vue'
+import FriendsPopup from '@/components/FriendsPopup.vue'
 import { useAuth } from '@/composables/useAuth'
+import { useFriends } from '@/composables/useFriends'
 
 const { user, logOut } = useAuth()
+const { requestsReceived } = useFriends()
 
-const dialogMode = ref<AuthMode | null>(null)
+const openAccountForm = ref<AccountForm | null>(null)
+const isFriendsPopupOpen = ref(false)
+
+function handleLogOut(): void {
+  isFriendsPopupOpen.value = false
+  logOut()
+}
 </script>
 
 <template>
-  <div class="account-menu">
+  <div class="account-buttons">
     <template v-if="user">
-      <span class="signed-in-as" :title="user.email">{{ user.name || user.email }}</span>
-      <button @click="logOut">Log out</button>
+      <button
+        class="friends-button"
+        :title="requestsReceived.length ? `${requestsReceived.length} friend request(s) waiting` : 'Friends'"
+        @click="isFriendsPopupOpen = true"
+      >
+        Friends
+        <span v-if="requestsReceived.length" class="badge">{{ requestsReceived.length }}</span>
+      </button>
+      <span class="signed-in-as" :title="user.email">{{ user.username || user.email }}</span>
+      <button @click="handleLogOut">Log out</button>
+      <FriendsPopup v-model="isFriendsPopupOpen" />
     </template>
     <template v-else>
-      <button @click="dialogMode = 'login'">Log in</button>
-      <button @click="dialogMode = 'signup'">Sign up</button>
+      <button @click="openAccountForm = 'login'">Log in</button>
+      <button @click="openAccountForm = 'signup'">Sign up</button>
     </template>
 
-    <AuthDialog v-model="dialogMode" />
+    <LoginSignupPopup v-model="openAccountForm" />
   </div>
 </template>
 
 <style scoped>
-.account-menu {
+.account-buttons {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
+}
+
+.friends-button {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.badge {
+  min-width: 1.2em;
+  padding: 0 0.3em;
+  border-radius: 0.6em;
+  background: #ca3431;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: bold;
+  line-height: 1.2em;
+  text-align: center;
 }
 
 .signed-in-as {

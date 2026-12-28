@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import AccountMenu from '@/components/AccountMenu.vue'
+import AccountButtons from '@/components/AccountButtons.vue'
 import ChessBoard from '@/components/ChessBoard.vue'
 import ChessComGameSearch from '@/components/ChessComGameSearch.vue'
 import EvaluationBar from '@/components/EvaluationBar.vue'
@@ -204,7 +204,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 <template>
   <header class="app-header">
     <span class="app-name">Everything Chess</span>
-    <AccountMenu />
+    <AccountButtons />
   </header>
 
   <main class="demo">
